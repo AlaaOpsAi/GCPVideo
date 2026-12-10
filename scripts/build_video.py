@@ -40,8 +40,11 @@ LEAD, TAIL, XFADE = 0.5, 0.7, 0.5          # seconds of silence around speech
 SLIDE_BOX = (396, 26, 1500, 837)            # x, y, w, h
 SUB_BOX = (396, 884, 1500, 170)
 COL_X, COL_W = 24, 348
-PIP_D = 290                                  # circular instructor window
-PIP_BOX = (24 + (348 - PIP_D) // 2, 640, PIP_D, PIP_D)
+PIP_D = 330                                  # square presenter window (hands in frame)
+PIP_BOX = (24 + (348 - PIP_D) // 2, 610, PIP_D, PIP_D)
+PIP_RADIUS = 28
+# Where the presenter stands in the 16:9 talking-presenter clips (fraction of width)
+PRESENTER_CX = 0.50
 WAVE_BOX = (24, 568, 348, 40)
 RING = [(66, 133, 244), (234, 67, 53), (251, 188, 5), (52, 168, 83)]  # ring segments
 
@@ -228,31 +231,24 @@ def label_line(name, role):
 
 
 def render_nametag(name, role):
-    """Full-canvas overlay: segmented colour ring around the circular PiP and
-    the instructor's name underneath."""
+    """Full-canvas overlay: frame around the presenter window and the
+    instructor's name underneath."""
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     px, py, pw, ph = PIP_BOX
-    # thin dark rim hides the mask edge, then four coloured arcs with gaps
-    d.ellipse((px - 3, py - 3, px + pw + 3, py + ph + 3), outline=(10, 16, 30, 255), width=6)
-    r = 12
-    box = (px - r, py - r, px + pw + r, py + ph + r)
-    for k, col in enumerate(RING):
-        start = -90 + k * 90 + 6
-        d.arc(box, start, start + 78, fill=col + (255,), width=7)
-    d.ellipse((px - r - 9, py - r - 9, px + pw + r + 9, py + ph + r + 9),
-              outline=ACCENT + (60,), width=2)
+    d.rounded_rectangle((px - 3, py - 3, px + pw + 2, py + ph + 2), radius=PIP_RADIUS + 3,
+                        outline=(10, 16, 30, 255), width=5)
+    d.rounded_rectangle((px - 6, py - 6, px + pw + 5, py + ph + 5), radius=PIP_RADIUS + 6,
+                        outline=ACCENT + (235,), width=3)
     cx = px + pw // 2
-    d.text((cx, py + ph + 52), label_line(name, role), font=font(F_BODY_B, 32),
+    d.text((cx, py + ph + 40), label_line(name, role), font=font(F_BODY_B, 32),
            fill=TEXT + (255,), anchor="mm")
     return im
 
 
 def render_pip_mask():
     _, _, pw, ph = PIP_BOX
-    m = Image.new("L", (pw, ph), 0)
-    ImageDraw.Draw(m).ellipse((0, 0, pw - 1, ph - 1), fill=255)
-    return m.convert("RGB")
+    return rounded_mask((pw, ph), PIP_RADIUS).convert("RGB")
 
 
 def render_caption(text):
@@ -383,7 +379,10 @@ def still_pip(dur):
     _, _, pw, ph = PIP_BOX
     still = BUILD / "pip_still.jpg"
     if not still.exists():
-        im = Image.open(WORK / "src" / "instructor.jpg").convert("RGB")
+        src = WORK / "src" / "presenter.jpg"
+        if not src.exists():
+            src = WORK / "src" / "instructor.jpg"
+        im = Image.open(src).convert("RGB")
         fit_crop(im, pw / ph).resize((pw * 3, ph * 3),
                                       Image.LANCZOS).save(still, quality=95)
     frames = int(dur * FPS) + 1
@@ -400,6 +399,17 @@ def pip_source(n, dur):
     dst = BUILD / "pip" / f"slide{n:02d}.mp4"
     dst.parent.mkdir(parents=True, exist_ok=True)
     _, _, pw, ph = PIP_BOX
+    presenter = WORK / "pip" / f"slide{n:02d}_presenter.mp4"
+    if presenter.exists():
+        # talking, gesturing presenter for the whole narration: crop a square
+        # around the presenter, hold the first/last frame over the lead/tail
+        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(presenter), "-an", "-vf",
+             f"fps={FPS},crop=ih:ih:'max(0,min(iw-ih,iw*{PRESENTER_CX}-ih/2))':0,"
+             f"scale={pw}:{ph},tpad=start_duration={LEAD}:start_mode=clone:"
+             f"stop_duration=30:stop_mode=clone",
+             "-t", f"{dur:.3f}", "-c:v", "libx264", "-crf", "16", "-preset",
+             "veryfast", "-pix_fmt", "yuv420p", str(dst)])
+        return dst
     inputs, zoom, frames = still_pip(dur)
     clips = sorted((WORK / "pip").glob(f"slide{n:02d}_part*.mp4"))
     if not clips:
