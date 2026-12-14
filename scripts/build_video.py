@@ -34,6 +34,9 @@ BUILD = WORK / "build"
 OUT = ROOT / "output"
 
 W, H, FPS = 1920, 1080, 30
+# Narration audio and presenter clips; --variant switches these (e.g. "eg")
+AUDIO_DIR = WORK / "audio"
+PIP_DIR = WORK / "pip"
 LEAD, TAIL, XFADE = 0.5, 0.7, 0.5          # seconds of silence around speech
 
 # Geometry
@@ -342,7 +345,7 @@ def caption_times(chunks, audio, dur):
 # --------------------------------------------------------------------------
 def find_audio(n):
     for ext in ("wav", "mp3", "m4a"):
-        p = WORK / "audio" / f"slide{n:02d}.{ext}"
+        p = AUDIO_DIR / f"slide{n:02d}.{ext}"
         if p.exists():
             return p
     return None
@@ -399,7 +402,7 @@ def pip_source(n, dur):
     dst = BUILD / "pip" / f"slide{n:02d}.mp4"
     dst.parent.mkdir(parents=True, exist_ok=True)
     _, _, pw, ph = PIP_BOX
-    presenter = WORK / "pip" / f"slide{n:02d}_presenter.mp4"
+    presenter = PIP_DIR / f"slide{n:02d}_presenter.mp4"
     if presenter.exists():
         # talking, gesturing presenter for the whole narration: crop a square
         # around the presenter, hold the first/last frame over the lead/tail
@@ -411,7 +414,7 @@ def pip_source(n, dur):
              "veryfast", "-pix_fmt", "yuv420p", str(dst)])
         return dst
     inputs, zoom, frames = still_pip(dur)
-    clips = sorted((WORK / "pip").glob(f"slide{n:02d}_part*.mp4"))
+    clips = sorted(PIP_DIR.glob(f"slide{n:02d}_part*.mp4"))
     if not clips:
         run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-vf", zoom,
              "-frames:v", str(frames), "-c:v", "libx264", "-crf", "16",
@@ -544,9 +547,18 @@ def main():
                     help="use placeholder narration where the real one is missing")
     ap.add_argument("--only", help="comma-separated slide numbers (skips final mux)")
     ap.add_argument("--out", default=str(OUT / "GCP_Compute_Engine_AR.mp4"))
+    ap.add_argument("--variant", default="ar",
+                    help="narration variant: ar (formal, default) or eg (Egyptian); "
+                         "eg reads narration_eg.json, work/audio_eg and work/pip_eg")
     args = ap.parse_args()
 
-    cfg = json.loads((ROOT / "narration" / "narration_ar.json").read_text())
+    global AUDIO_DIR, PIP_DIR, BUILD
+    if args.variant != "ar":
+        AUDIO_DIR = WORK / f"audio_{args.variant}"
+        PIP_DIR = WORK / f"pip_{args.variant}"
+        BUILD = WORK / f"build_{args.variant}"
+
+    cfg = json.loads((ROOT / "narration" / f"narration_{args.variant}.json").read_text())
     slides = cfg["slides"]
     total = len(slides)
     BUILD.mkdir(parents=True, exist_ok=True)
